@@ -1,7 +1,8 @@
 name: run-spec
 
 # Lance l'agent sur une spec à la demande (onglet Actions > run-spec > Run workflow).
-# Les IDs viennent de la variable LAB_IDS = sortie de `terraform output -json lab`.
+# Les IDs (agent, environnement, vault) sont lus dans le state distant
+# (`terraform output -json lab`) : rien à recopier après un deploy.
 on:
   workflow_dispatch:
     inputs:
@@ -26,6 +27,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: ./.github/actions/tf-init
+        env:
+          TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.SCW_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_KEY }}
+      - name: Lire les IDs du lab
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SCW_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_KEY }}
+        run: terraform -chdir=terraform output -json lab > lab.json
       - name: Lancer la session
         env:
           ANTHROPIC_ADMIN_KEY: ${{ secrets.ANTHROPIC_ADMIN_KEY }}
@@ -34,10 +45,8 @@ jobs:
           CREDIT_TOTAL_USD: ${{ vars.CREDIT_TOTAL_USD }}
           CREDIT_START: ${{ vars.CREDIT_START }}
           CREDIT_EXPIRES: ${{ vars.CREDIT_EXPIRES }}
-          LAB_IDS: ${{ vars.LAB_IDS }}
           REPO: ${{ inputs.repo }}
           SPEC: ${{ inputs.spec }}
           BRANCH: ${{ inputs.branch }}
         run: |
-          printf '%s' "$LAB_IDS" > lab.json
           python scripts/run_spec.py --repo "$REPO" --spec "$SPEC" --branch "$BRANCH"

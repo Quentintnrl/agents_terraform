@@ -9,9 +9,9 @@ terraform {
     }
   }
 
-  # Le state contient les prompts et les rubrics en clair : ne le committe jamais.
-  # Pour un test perso, le backend local suffit (terraform.tfstate est dans .gitignore).
-  # Plus tard : backend distant chiffré (HCP Terraform gratuit, ou S3 + KMS).
+  # State distant sur Scaleway Object Storage, partagé par la CI et le poste local.
+  # Configuration partielle : voir backend.hcl (le bucket est passé à l'init).
+  backend "s3" {}
 }
 
 provider "anthropic" {

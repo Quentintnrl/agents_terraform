@@ -1,0 +1,68 @@
+name: deploy
+
+# Chemin de déploiement : merge sur main (ou lancement manuel) -> plan -> apply.
+# L'apply passe par l'environnement `production` (approbation manuelle) et ne
+# tourne que si le plan contient des changements.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "terraform/**"
+      - "prompts/**"
+      - "rubrics/**"
+      - ".github/actions/tf-init/**"
+      - ".github/workflows/deploy.yml"
+      - "scripts/tf_plan.sh"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Un seul apply/destroy à la fois sur le state.
+concurrency:
+  group: terraform-state
+  cancel-in-progress: false
+
+env:
+  TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+  AWS_ACCESS_KEY_ID: ${{ secrets.SCW_ACCESS_KEY }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_KEY }}
+  ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+  TF_VAR_organization_id: ${{ vars.ANTHROPIC_ORG_ID }}
+  TF_VAR_github_token: ${{ secrets.LAB_GITHUB_TOKEN }}
+  TF_VAR_github_token_version: ${{ vars.LAB_GITHUB_TOKEN_VERSION || '1' }}
+  TF_VAR_nightly_projects: ${{ vars.NIGHTLY_PROJECTS || '{}' }}
+  TF_IN_AUTOMATION: "1"
+
+jobs:
+  plan:
+    # Rien à faire tant que le backend n'est pas configuré.
+    if: vars.TF_STATE_BUCKET != ''
+    runs-on: ubuntu-latest
+    outputs:
+      changes: ${{ steps.plan.outputs.changes }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/tf-init
+      - id: plan
+        run: scripts/tf_plan.sh
+
+  apply:
+    needs: plan
+    if: needs.plan.outputs.changes == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/tf-init
+      # On replanifie dans le job approuvé : c'est ce plan-là qui est appliqué.
+      - run: scripts/tf_plan.sh
+      - run: terraform -chdir=terraform apply -input=false -auto-approve tfplan
+      - name: Résumé
+        run: |
+          {
+            echo "### Déployé"
+            echo '```json'
+            terraform -chdir=terraform output -json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

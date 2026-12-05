@@ -27,14 +27,16 @@ resource "anthropic_beta_environment" "sandbox" {
     }
   }
 
-  metadata = local.lab_metadata
+  deletion_protection = var.deletion_protection
+  metadata            = local.lab_metadata
 }
 
 # --- Identifiants --------------------------------------------------------------
 
 resource "anthropic_beta_vault" "lab" {
-  display_name = "agent-lab"
-  metadata     = local.lab_metadata
+  display_name        = "agent-lab"
+  deletion_protection = var.deletion_protection
+  metadata            = local.lab_metadata
 }
 
 # Utilisé par le serveur GitHub MCP (ouverture de PR). Après une rotation,
@@ -88,7 +90,8 @@ resource "anthropic_beta_agent" "spec_coder" {
     },
   ]
 
-  metadata = local.lab_metadata
+  deletion_protection = var.deletion_protection
+  metadata            = local.lab_metadata
 }
 
 # --- Déploiements nocturnes (optionnels) --------------------------------------

@@ -34,9 +34,15 @@ variable "nightly_projects" {
     Laisse vide pour ne créer aucun déploiement planifié.
   EOT
   type = map(object({
-    repo_url = string           # https://github.com/<owner>/<repo>, sans .git
+    repo_url = string # https://github.com/<owner>/<repo>, sans .git
     branch   = optional(string, "main")
     cron     = optional(string, "17 2 * * *") # 02:17, heure de Paris
   }))
   default = {}
+}
+
+variable "deletion_protection" {
+  description = "Empêche Terraform de supprimer l'agent, l'environnement et le vault. Le workflow destroy le passe à false avant de détruire."
+  type        = bool
+  default     = true
 }

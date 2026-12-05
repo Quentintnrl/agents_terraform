@@ -1,0 +1,63 @@
+name: destroy
+
+# Chemin de destruction : manuel uniquement, confirmation tapée + approbation
+# de l'environnement `production`. Lève d'abord deletion_protection sur
+# l'agent, l'environnement et le vault, puis détruit tout.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Tape "destroy" pour confirmer la suppression de toute l''infra agent-lab'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terraform-state
+  cancel-in-progress: false
+
+env:
+  TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+  AWS_ACCESS_KEY_ID: ${{ secrets.SCW_ACCESS_KEY }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_KEY }}
+  ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+  TF_VAR_organization_id: ${{ vars.ANTHROPIC_ORG_ID }}
+  TF_VAR_github_token: ${{ secrets.LAB_GITHUB_TOKEN }}
+  TF_VAR_github_token_version: ${{ vars.LAB_GITHUB_TOKEN_VERSION || '1' }}
+  TF_VAR_nightly_projects: ${{ vars.NIGHTLY_PROJECTS || '{}' }}
+  TF_VAR_deletion_protection: "false"
+  TF_IN_AUTOMATION: "1"
+
+jobs:
+  confirm:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Vérifier la confirmation
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [ "$CONFIRM" != "destroy" ]; then
+            echo "::error::Confirmation invalide : tape exactement \"destroy\"."
+            exit 1
+          fi
+
+  destroy:
+    needs: confirm
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/tf-init
+      - name: Lever deletion_protection
+        run: |
+          terraform -chdir=terraform apply -input=false -auto-approve -lock-timeout=5m \
+            -target=anthropic_beta_agent.spec_coder \
+            -target=anthropic_beta_environment.sandbox \
+            -target=anthropic_beta_vault.lab
+      - name: terraform destroy
+        run: terraform -chdir=terraform destroy -input=false -auto-approve -lock-timeout=5m
+      - name: Résumé
+        run: |
+          echo "### Infra agent-lab détruite" >> "$GITHUB_STEP_SUMMARY"
+          terraform -chdir=terraform state list >> "$GITHUB_STEP_SUMMARY" || true
