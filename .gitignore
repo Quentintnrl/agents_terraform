@@ -1,0 +1,13 @@
+# Terraform : le state contient prompts et rubrics en clair
+terraform/.terraform/
+terraform/*.tfstate
+terraform/*.tfstate.*
+terraform/*.tfplan
+terraform/terraform.tfvars
+crash.log
+
+# Sortie locale de `terraform output -json lab`
+lab.json
+
+__pycache__/
+.env

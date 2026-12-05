@@ -1,0 +1,32 @@
+name: credit-guard
+
+# Toutes les heures : calcule le crédit restant et met en pause / relance
+# les déploiements nocturnes. Tourne sur GitHub, donc ne consomme aucun crédit Claude.
+on:
+  schedule:
+    - cron: "41 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: credit-guard
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Appliquer le palier
+        env:
+          ANTHROPIC_ADMIN_KEY: ${{ secrets.ANTHROPIC_ADMIN_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CREDIT_TOTAL_USD: ${{ vars.CREDIT_TOTAL_USD }}
+          CREDIT_START: ${{ vars.CREDIT_START }}
+          CREDIT_EXPIRES: ${{ vars.CREDIT_EXPIRES }}
+        run: python scripts/credit_guard.py

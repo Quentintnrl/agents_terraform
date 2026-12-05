@@ -1,0 +1,14 @@
+# Copie en terraform.tfvars (ignoré par git).
+# Le token GitHub ne va PAS ici : export TF_VAR_github_token=github_pat_...
+
+organization_id = "00000000-0000-0000-0000-000000000000"
+
+default_model        = "claude-sonnet-5-5"
+session_budget_cents = "300" # 3 $ max par session nocturne
+
+# Décommente pour activer un passage de nuit sur un repo de test.
+# nightly_projects = {
+#   sandbox = {
+#     repo_url = "https://github.com/Quentintnrl/agent-lab-playground"
+#   }
+# }

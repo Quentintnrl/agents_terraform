@@ -1,0 +1,43 @@
+name: run-spec
+
+# Lance l'agent sur une spec à la demande (onglet Actions > run-spec > Run workflow).
+# Les IDs viennent de la variable LAB_IDS = sortie de `terraform output -json lab`.
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: "Dépôt cible (https://github.com/<owner>/<repo>)"
+        required: true
+      spec:
+        description: "Chemin de la spec dans le dépôt (ex. specs/001-hello.md)"
+        required: true
+      branch:
+        description: "Branche de départ"
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Lancer la session
+        env:
+          ANTHROPIC_ADMIN_KEY: ${{ secrets.ANTHROPIC_ADMIN_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          LAB_GITHUB_TOKEN: ${{ secrets.LAB_GITHUB_TOKEN }}
+          CREDIT_TOTAL_USD: ${{ vars.CREDIT_TOTAL_USD }}
+          CREDIT_START: ${{ vars.CREDIT_START }}
+          CREDIT_EXPIRES: ${{ vars.CREDIT_EXPIRES }}
+          LAB_IDS: ${{ vars.LAB_IDS }}
+          REPO: ${{ inputs.repo }}
+          SPEC: ${{ inputs.spec }}
+          BRANCH: ${{ inputs.branch }}
+        run: |
+          printf '%s' "$LAB_IDS" > lab.json
+          python scripts/run_spec.py --repo "$REPO" --spec "$SPEC" --branch "$BRANCH"
