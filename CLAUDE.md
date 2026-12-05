@@ -17,9 +17,11 @@ written in French: keep it that way.
 python scripts/test_offline.py
 python scripts/test_offline.py Tiers.test_paliers      # a single test
 
-# Terraform (needs Terraform >= 1.11 for write-only args, ANTHROPIC_API_KEY, TF_VAR_github_token)
-terraform -chdir=terraform fmt -check
-terraform -chdir=terraform validate
+# Terraform (needs Terraform >= 1.11 for write-only args, ANTHROPIC_API_KEY, TF_VAR_github_token,
+# and Scaleway keys in AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY for the S3 backend)
+terraform -chdir=terraform fmt -check -recursive
+terraform -chdir=terraform init -backend=false && terraform -chdir=terraform validate   # offline
+terraform -chdir=terraform init -backend-config=backend.hcl -backend-config="bucket=<bucket>"
 terraform -chdir=terraform plan
 terraform -chdir=terraform output -json lab > lab.json   # consumed by run_spec.py
 
@@ -51,8 +53,15 @@ python scripts/run_spec.py --dry-run --repo https://github.com/<owner>/<repo> --
 - **`scripts/lab_api.py`** is a stdlib-only HTTP client (no SDK, no requirements file): Admin key for costs,
   workspace API key + `managed-agents-2026-04-01` beta header and `?beta=true` for Managed Agents calls. Keep scripts
   dependency-free so the GitHub Actions jobs need only `setup-python`.
-- **Workflows**: `credit-guard.yml` runs hourly; `run-spec.yml` is `workflow_dispatch`, writes the `LAB_IDS` repo
-  variable to `lab.json`, then calls `run_spec.py`.
+- **Workflows**: `ci.yml` (jobs `tests` and `terraform` are the required checks of the `main` ruleset, keep those
+  names; `plan` runs on same-repo PRs), `deploy.yml` (push on main → plan → apply gated by the `production`
+  environment), `destroy.yml` (manual, input `destroy`, lifts `deletion_protection` with a targeted apply then
+  destroys), `credit-guard.yml` hourly, `run-spec.yml` (`workflow_dispatch`, reads IDs with `terraform output` from the
+  remote state, then calls `run_spec.py`). Terraform jobs share `.github/actions/tf-init` and `scripts/tf_plan.sh`;
+  CI gets Terraform vars from repo variables (`ANTHROPIC_ORG_ID`, `NIGHTLY_PROJECTS`, `LAB_GITHUB_TOKEN_VERSION`), not
+  from `terraform.tfvars`. Jobs needing secrets skip themselves while `TF_STATE_BUCKET` / `CREDIT_TOTAL_USD` are unset.
+- **State**: S3 backend on Scaleway Object Storage (`terraform/backend.hcl`, partial config, bucket passed at init),
+  locked with `use_lockfile`.
 - **Specs** live in the target repo's `specs/NNN-name.md` with `status: todo` front matter and a numbered
   "Critères d'acceptation" section (see `examples/specs/`). The agent moves them to `in-review` (with `pr:`) or
   `blocked`, works on `agent/<spec-name>` branches and never merges.
@@ -61,6 +70,8 @@ python scripts/run_spec.py --dry-run --repo https://github.com/<owner>/<repo> --
 
 - Terraform state holds the prompt and rubric in clear: never commit `*.tfstate`, `terraform.tfvars` or `lab.json`
   (all gitignored). Do commit `terraform/.terraform.lock.hcl` (provider is v0.1, upgrades are deliberate).
-- After rotating the GitHub token, bump `var.github_token_version` (write-only args are otherwise not re-sent).
-- `terraform destroy` is blocked by `deletion_protection` until it is set to `false` and applied.
+- After rotating the GitHub token, bump `var.github_token_version` (repo variable `LAB_GITHUB_TOKEN_VERSION` in CI;
+  write-only args are otherwise not re-sent).
+- `terraform destroy` is blocked by `deletion_protection` (`var.deletion_protection`, default `true`, wired on the
+  agent, environment and vault) until it is set to `false` and applied: use the `destroy` workflow.
 - Cost reports lag: the per-session budget cap is the real safeguard, tiers are only regulation.

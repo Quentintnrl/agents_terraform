@@ -16,6 +16,8 @@ concurrency:
 
 jobs:
   guard:
+    # Inactif tant que les crédits ne sont pas configurés (évite un échec par heure).
+    if: vars.CREDIT_TOTAL_USD != ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

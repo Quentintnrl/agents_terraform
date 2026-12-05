@@ -13,7 +13,8 @@ Labo perso pour tester le provider Terraform d'Anthropic (`anthropics/anthropic`
 | `rubrics/default.md` | Critère de « fait » évalué par un grader à contexte séparé (outcome, 3 itérations max) |
 | `scripts/credit_guard.py` | Calcule le crédit restant → palier ; met en pause / relance les déploiements nocturnes |
 | `scripts/run_spec.py` | Lance une session sur une spec, avec le modèle et le budget du palier |
-| `.github/workflows/` | `credit-guard` toutes les heures, `run-spec` à la demande |
+| `.github/workflows/` | `ci` (tests, fmt/validate, plan sur PR), `deploy` (apply après merge), `destroy` (manuel), `credit-guard` toutes les heures, `run-spec` à la demande |
+| `terraform/backend.hcl` | State distant sur Scaleway Object Storage (bucket passé à l'init) |
 
 ## Paliers
 
@@ -42,19 +43,27 @@ Les déploiements nocturnes ont leur propre plafond fixe (`session_budget_cents`
 2. Copie `examples/specs/001-hello-cli.md` dans `specs/` de ce dépôt.
 3. Crée un **token fine-grained** limité à ce dépôt : Contents et Pull requests en écriture, Issues en lecture.
 
-### 3. Terraform
+### 3. Côté Scaleway (state Terraform)
+Le state vit dans un bucket Object Storage, partagé par la CI et ton poste (pas besoin de VPS).
+1. Crée un bucket **privé** en `fr-par`, avec le **versioning** activé (pour récupérer un state abîmé).
+2. Crée une application IAM avec une politique `ObjectStorageFullAccess` limitée au projet, et une clé d'API pour elle.
+
+### 4. Terraform
+Le chemin normal passe par la CI (voir « CI/CD » plus bas). En local, pour un `plan` :
 ```bash
 cd terraform
 cp terraform.tfvars.example terraform.tfvars   # organization_id, éventuellement nightly_projects
+export AWS_ACCESS_KEY_ID=SCW...                # clé d'API Scaleway
+export AWS_SECRET_ACCESS_KEY=...
 export ANTHROPIC_API_KEY=sk-ant-...            # clé du workspace agent-lab
 export TF_VAR_github_token=github_pat_...
-terraform init
+terraform init -backend-config=backend.hcl -backend-config="bucket=<ton-bucket>"
 terraform plan
-terraform apply
 terraform output -json lab > ../lab.json
 ```
+Garde `terraform.tfvars` aligné sur les variables GitHub (`ANTHROPIC_ORG_ID`, `NIGHTLY_PROJECTS`) : c'est la CI qui applique.
 
-### 4. Premier test, en local
+### 5. Premier test, en local
 ```bash
 export ANTHROPIC_ADMIN_KEY=sk-ant-admin...
 export CREDIT_TOTAL_USD=500 CREDIT_START=2026-12-01T00:00:00Z   # tes vraies valeurs
@@ -66,12 +75,25 @@ python scripts/run_spec.py           --repo https://github.com/<toi>/agent-lab-p
 ```
 Suis la session dans la Console (Managed Agents > Sessions) : tu y vois les itérations de l'outcome et le verdict du grader. Une PR doit apparaître sur le dépôt de test.
 
-### 5. Automatiser (facultatif)
-Dans les paramètres du dépôt `agent-lab` sur GitHub :
-- **Secrets** : `ANTHROPIC_API_KEY`, `ANTHROPIC_ADMIN_KEY`, `LAB_GITHUB_TOKEN`
-- **Variables** : `CREDIT_TOTAL_USD`, `CREDIT_START`, `CREDIT_EXPIRES` (facultatif), `LAB_IDS` (contenu de `lab.json`)
+## CI/CD
 
-Pour le passage de nuit, ajoute le projet dans `nightly_projects` puis `terraform apply` : chaque nuit, l'agent prend la prochaine spec `status: todo`.
+`main` est protégée : pas de push direct ni de force-push, tout passe par une PR dont les checks `tests` et `terraform` sont verts, historique linéaire.
+
+| Workflow | Déclencheur | Ce qu'il fait |
+|---|---|---|
+| `ci` | PR, push sur `main` | Tests hors ligne, `fmt -check`, `validate` ; sur les PR du dépôt, `terraform plan` contre le state réel (dans le résumé du job) |
+| `deploy` | merge sur `main` touchant `terraform/`, `prompts/`, `rubrics/` ; ou manuel | `plan`, puis si changements, `apply` après **approbation de l'environnement `production`** |
+| `destroy` | manuel, input `destroy` | Approbation `production`, lève `deletion_protection` (apply ciblé), puis `terraform destroy` |
+| `credit-guard` | toutes les heures | Palier de crédits, pause/relance des nocturnes |
+| `run-spec` | manuel | Lit les IDs dans le state, lance une session sur une spec |
+
+Tous les jobs qui touchent au state partagent un groupe de concurrence et le verrou S3 (`use_lockfile`). Tant que `TF_STATE_BUCKET` (resp. `CREDIT_TOTAL_USD`) n'est pas défini, `deploy` et le `plan` (resp. `credit-guard`) sont simplement sautés.
+
+À configurer dans Settings du dépôt :
+- **Secrets** : `ANTHROPIC_API_KEY`, `ANTHROPIC_ADMIN_KEY`, `LAB_GITHUB_TOKEN`, `SCW_ACCESS_KEY`, `SCW_SECRET_KEY`
+- **Variables** : `TF_STATE_BUCKET`, `ANTHROPIC_ORG_ID`, `CREDIT_TOTAL_USD`, `CREDIT_START`, et en option `CREDIT_EXPIRES`, `NIGHTLY_PROJECTS` (JSON, ex. `{"sandbox":{"repo_url":"https://github.com/<toi>/agent-lab-playground"}}`), `LAB_GITHUB_TOKEN_VERSION` (à incrémenter après rotation du token)
+
+Pour le passage de nuit, renseigne `NIGHTLY_PROJECTS` puis relance `deploy` : chaque nuit, l'agent prend la prochaine spec `status: todo`.
 
 ## Écrire une spec
 Un fichier `specs/NNN-nom.md` dans le dépôt cible, avec `status: todo` en front matter et une section **Critères d'acceptation** numérotée : le grader s'en sert pour juger le travail. L'agent passe la spec à `in-review` (avec le lien de la PR) ou `blocked`.
@@ -81,7 +103,7 @@ Un fichier `specs/NNN-nom.md` dans le dépôt cible, avec `status: todo` en fron
 - Pas de déclencheur natif sur événement GitHub : lancement par cron (déploiement) ou à la demande (`run-spec`).
 - Les rapports de coût ont du retard : le plafond par session reste le vrai garde-fou, le palier est une régulation.
 - Le state Terraform contient prompt et rubric en clair : ne le committe pas (déjà dans `.gitignore`).
-- `terraform destroy` est bloqué par `deletion_protection` (actif par défaut) : passe-le à `false` et applique d'abord.
+- `terraform destroy` est bloqué par `deletion_protection` (variable, `true` par défaut) : passe par le workflow `destroy`, qui le lève avant de détruire.
 
 ## Tests
 ```bash

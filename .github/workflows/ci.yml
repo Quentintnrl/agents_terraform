@@ -1,0 +1,60 @@
+name: ci
+
+# À chaque PR et à chaque push sur main. `tests` et `terraform` n'ont besoin
+# d'aucun secret : ce sont les checks exigés par la protection de main.
+# `plan` montre l'effet de la PR sur l'infra réelle (PR du dépôt seulement,
+# et une fois le backend configuré).
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python scripts/test_offline.py
+
+  terraform:
+    name: terraform
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.17.3"
+          terraform_wrapper: false
+      - run: terraform -chdir=terraform fmt -check -recursive -diff
+      - run: terraform -chdir=terraform init -backend=false -input=false
+      - run: terraform -chdir=terraform validate
+
+  plan:
+    name: plan
+    needs: [tests, terraform]
+    if: >-
+      github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && vars.TF_STATE_BUCKET != ''
+    runs-on: ubuntu-latest
+    env:
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.SCW_ACCESS_KEY }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      TF_VAR_organization_id: ${{ vars.ANTHROPIC_ORG_ID }}
+      TF_VAR_github_token: ${{ secrets.LAB_GITHUB_TOKEN }}
+      TF_VAR_github_token_version: ${{ vars.LAB_GITHUB_TOKEN_VERSION || '1' }}
+      TF_VAR_nightly_projects: ${{ vars.NIGHTLY_PROJECTS || '{}' }}
+      TF_IN_AUTOMATION: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/tf-init
+      - run: scripts/tf_plan.sh
